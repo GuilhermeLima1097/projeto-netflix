@@ -121,7 +121,83 @@ def converter_titulo(registo: dict[str, Any]) -> dict[str, Any]:
         "tmdb_score": _float_ou_none("tmdb_score"),
     }
 
+def construir_catalogo(titulos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """
+    Recebe a lista de títulos lidos do CSV e constrói um dicionário onde a chave é o `id`
+    do título e o valor é o dicionário já limpo e convertido[cite: 2, 3, 10].
+    """
+    catalogo: dict[str, dict[str, Any]] = {}
+    ignorados = 0
 
+    for registo in titulos:
+        try:
+            titulo = converter_titulo(registo)
+
+            # Avisa no log se houver dois títulos com o mesmo id, mas continua a executar[cite: 4]
+            if titulo["id"] in catalogo:
+                logger.warning("ID duplicado encontrado no catálogo: %s", titulo["id"])
+
+            # Guarda o título no dicionário usando o seu id como chave (acesso rápido O(1))[cite: 10]
+            catalogo[titulo["id"]] = titulo
+        except ValueError as exc:
+            # Se um registo não tiver id, ignora essa linha e regista o erro em vez de parar o programa[cite: 4]
+            ignorados += 1
+            logger.error("Erro ao converter título: %s", exc)
+
+    # Regista um resumo no log sobre quantos títulos ficaram disponíveis[cite: 4]
+    logger.info("Catálogo construído: %d títulos válidos (%d ignorados).", len(catalogo), ignorados)
+    return catalogo
+
+
+def construir_indice_creditos(
+    creditos: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """
+    Organiza os dados de credits.csv num dicionário que liga cada `id` de título
+    à lista de pessoas (atores e realizadores) que participaram nele[cite: 2, 3, 10].
+    """
+    indice: dict[str, list[dict[str, Any]]] = {}
+    total_validos = 0
+
+    for registo in creditos:
+        # Extrai id do título e nome da pessoa; ambos são necessários para relacionar créditos[cite: 2, 3, 10]
+        titulo_id = str(registo.get("id") or "").strip()
+        nome = str(registo.get("name") or "").strip()
+
+        if not titulo_id or not nome:
+            logger.warning("Registo de crédito incompleto ignorado: %r", registo)
+            continue
+
+        person_id = str(registo.get("person_id") or "").strip() or None
+
+        # No CSV real a coluna é 'character', mas o enunciado refere 'character_name'; guardamos ambos[cite: 2, 10]
+        personagem = (
+            str(registo.get("character") or registo.get("character_name") or "").strip()
+            or None
+        )
+
+        # Papel no título (ex.: 'ACTOR' ou 'DIRECTOR')[cite: 2, 10]
+        role = str(registo.get("role") or "").strip() or None
+
+        credito_limpo = {
+            "person_id": person_id,
+            "id": titulo_id,
+            "name": nome,
+            "character": personagem,
+            "character_name": personagem,
+            "role": role,
+        }
+
+        # Se ainda não existe entrada para este título no índice, cria uma lista vazia e acrescenta o crédito[cite: 10]
+        indice.setdefault(titulo_id, []).append(credito_limpo)
+        total_validos += 1
+
+    logger.info(
+        "Índice de créditos construído: %d registos válidos em %d títulos.",
+        total_validos,
+        len(indice),
+    )
+    return indice
 
 
 
