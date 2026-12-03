@@ -88,7 +88,7 @@ def criterio_anos(minimo=None, maximo=None):
 def criterio_genero(genero):
     """
     Cria um critério que verifica se `genero` aparece na lista de gêneros (`genres`)
-    do registo, ignorando maiúsculas/minúsculas e espaços nas pontas[cite: 2, 13].
+    do registo, ignorando maiúsculas/minúsculas e espaços nas pontas
     """
     alvo = str(genero or "").strip().lower()
 
@@ -107,17 +107,92 @@ def criterio_genero(genero):
     return _predicado
 
 
-def criterio_certificacao(certificacao):
-    pass
+def criterio_certificacao(certificacao: str) -> CriterioFn:
+    """
+    Cria um critério que filtra pela classificação etária (`age_certification`),
+    ex.: 'PG-13', 'TV-MA', 'R', ignorando maiúsculas/minúsculas
+    """
+    alvo = str(certificacao or "").strip().lower()
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        if not alvo:
+            return True
+
+        cert = titulo.get("age_certification") or titulo.get("age_certifications")
+        if not cert:
+            return False
+
+        return str(cert).strip().lower() == alvo
+
+    return _predicado
 
 
-def criterio_rating(minimo=None, maximo=None):
-    pass
+def criterio_rating(minimo: float | None = None, maximo: float | None = None) -> CriterioFn:
+    """
+    Cria um critério para intervalo de rating IMDb (`imdb_score`), aceitando
+    apenas `minimo`, apenas `maximo`, ou ambos
+    """
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        score = titulo.get("imdb_score")
+        # Títulos sem classificação IMDb (None) não satisfazem um filtro de rating
+        if score is None:
+            return minimo is None and maximo is None
+
+        try:
+            score_num = float(score)
+        except (TypeError, ValueError):
+            return False
+
+        if minimo is not None and score_num < minimo:
+            return False
+        if maximo is not None and score_num > maximo:
+            return False
+
+        return True
+
+    return _predicado
 
 
-def criterio_pais(pais):
-    pass
+def criterio_pais(pais: str) -> CriterioFn:
+    """
+    Cria um critério que verifica se o título foi produzido no `pais` indicado
+    (ex.: 'US', 'JP', 'GB'), ignorando maiúsculas/minúsculas
+    """
+    alvo = str(pais or "").strip().lower()
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        if not alvo:
+            return True
+
+        paises = titulo.get("production_countries") or []
+        if isinstance(paises, list):
+            return any(str(p).strip().lower() == alvo for p in paises if p is not None)
+
+        return False
+
+    return _predicado
 
 
-def criterio_duracao(minimo=None, maximo=None):
-    pass
+def criterio_duracao(minimo: int | None = None, maximo: int | None = None) -> CriterioFn:
+    """
+    Cria um critério para intervalo de duração (`runtime`, em minutos),
+    aceitando apenas `minimo`, apenas `maximo`, ou ambos
+    """
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        duracao = titulo.get("runtime")
+        if duracao is None:
+            return minimo is None and maximo is None
+
+        try:
+            duracao_num = int(duracao)
+        except (TypeError, ValueError):
+            return False
+
+        if minimo is not None and duracao_num < minimo:
+            return False
+        if maximo is not None and duracao_num > maximo:
+            return False
+
+        return True
+
+    return _predicado
