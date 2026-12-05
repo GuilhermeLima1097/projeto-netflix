@@ -12,23 +12,60 @@ logger = logging.getLogger(__name__)
 CriterioFn = Callable[[dict[str, Any]], bool]
 
 
-def pesquisar(catalogo, criterios):
-    pass
+def pesquisar(
+    catalogo: dict[str, dict[str, Any]] | list[dict[str, Any]],
+    criterios: list[CriterioFn] | tuple[CriterioFn, ...] | dict[str, CriterioFn] | None,
+) -> list[dict[str, Any]]:
+    """
+    Aplica todos os critérios recebidos sobre o catálogo (seja dicionário indexado por id
+    ou lista de títulos) e devolve a lista de títulos que cumprem todas as condições.
+    """
+    # Obtém os registos independentemente de `catalogo` ser dict (`id -> titulo`) ou list
+    if isinstance(catalogo, dict):
+        titulos = list(catalogo.values())
+    elif isinstance(catalogo, list):
+        titulos = catalogo
+    else:
+        logger.warning("Tipo de catálogo inesperado em pesquisar(): %s", type(catalogo).__name__)
+        return []
+
+    # Normaliza `criterios` para uma lista de funções chamáveis
+    if not criterios:
+        lista_criterios: list[CriterioFn] = []
+    elif isinstance(criterios, dict):
+        lista_criterios = [fn for fn in criterios.values() if callable(fn)]
+    else:
+        lista_criterios = [fn for fn in criterios if callable(fn)]
+
+    resultados: list[dict[str, Any]] = []
+
+    for titulo in titulos:
+        # `all(...)` devolve True apenas se o título passar em TODOS os critérios
+        if all(criterio(titulo) for criterio in lista_criterios):
+            resultados.append(titulo)
+
+    logger.info(
+        "Pesquisa concluída com %d critério(s): %d resultado(s) encontrado(s).",
+        len(lista_criterios),
+        len(resultados),
+    )
+    return resultados
+    
 
 def criterio_titulo(texto):
     """
     Cria um critério que verifica se `texto` aparece dentro do título (`title`)
-    do registo, ignorando maiúsculas/minúsculas e espaços nas pontas[cite: 2, 13].
+    do registo, ignorando maiúsculas/minúsculas e espaços nas pontas.
     """
     alvo = str(texto or "").strip().lower()
 
     def _predicado(titulo: dict[str, Any]) -> bool:
-        # Se não foi passado texto útil, não filtra (aceita qualquer título)[cite: 13]
+        # Se não foi passado texto útil, não filtra (aceita qualquer título)
         if not alvo:
             return True
 
         nome = titulo.get("title")
-        # Se o título não tiver nome (None ou vazio), não cumpre o critério[cite: 2, 13]
+        # Se o título não tiver nome (None ou vazio), não cumpre o critério
         if not nome:
             return False
 
@@ -40,7 +77,7 @@ def criterio_titulo(texto):
 def criterio_tipo(tipo):
     """
     Cria um critério que filtra pelo tipo de conteúdo (ex.: 'MOVIE' ou 'SHOW',
-    ou equivalentes em texto), ignorando maiúsculas/minúsculas[cite: 2, 13].
+    ou equivalentes em texto), ignorando maiúsculas/minúsculas.
     """
     alvo = str(tipo or "").strip().lower()
 
@@ -48,7 +85,7 @@ def criterio_tipo(tipo):
         if not alvo:
             return True
 
-        # Em organizacao.py guardamos 'type' e também 'show_type' por compatibilidade[cite: 2, 13]
+        # Em organizacao.py guardamos 'type' e também 'show_type' por compatibilidade
         tipo_titulo = titulo.get("type") or titulo.get("show_type")
         if not tipo_titulo:
             return False
