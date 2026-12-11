@@ -4,8 +4,13 @@
 # - tratar linhas mal formadas
 # - confirmar que as colunas esperadas existem
 import csv
-CAMINHO_TITULOS = "dados/titles.csv"
-CAMINHO_CREDITOS = "dados/credits.csv"
+import logging
+logger = logging.getLogger(__name__)
+from typing import Any
+
+
+CAMINHO_TITULOS = "data/titles.csv"
+CAMINHO_CREDITOS = "data/credits.csv"
 
 
 COLUNAS_TITULOS = [
@@ -15,37 +20,74 @@ COLUNAS_TITULOS = [
 ]
 
 COLUNAS_CREDITOS = ["person_id", "id", "name", "character", "role"]
-def dic_mal_formulado(caminho):
+
+def _ler_registos_brutos(caminho: str) -> list[dict[Any, Any]]:
+    """
+    Função auxiliar interna: abre o ficheiro CSV em `caminho` com `csv.DictReader`
+    e devolve a lista bruta de dicionários. Se o ficheiro não existir, regista o
+    erro e devolve uma lista vazia.
+    """
     try:
-    
-        with open(caminho, newline="", encoding="utf-8") as ficheiro:
+        with open(caminho, mode="r", newline="", encoding="utf-8") as ficheiro:
             leitor = csv.DictReader(ficheiro)
-            registos = list(leitor)
-            
+            return list(leitor)
     except FileNotFoundError:
-        print(f"Ficheiro {caminho} não encontrado\nVerifique se os dados se encontram no caminho certo")
+        logger.error(
+            "Ficheiro '%s' não encontrado. Verifique se os dados estão no caminho relativo correto.",
+            caminho,
+        )
         return []
-    dicionario_mal_formulado = [dic for dic in registos if None in dic.keys() or None in dic.values()]
-    if not dicionario_mal_formulado:
-        print(f"{caminho}: nenhum registo mal formado (sem 'None')")
-    return dicionario_mal_formulado
+    except OSError as erro:
+        logger.error("Erro ao abrir o ficheiro '%s': %s", caminho, erro)
+        return []
+
+
+def dic_mal_formulado(caminho):
+    """
+    Lê o CSV em `caminho` e devolve apenas os registos mal formados — ou seja,
+    linhas que têm colunas a mais (chave `None`) ou colunas em falta (valor `None`).
+    """
+    registos = _ler_registos_brutos(caminho)
+    if not registos:
+        return []
+
+    mal_formados = [
+        registo for registo in registos
+        if None in registo.keys() or None in registo.values()
+    ]
+
+    if not mal_formados:
+        logger.info("%s: nenhum registo mal formado detetado.", caminho)
+    else:
+        logger.warning("%s: %d registo(s) mal formado(s) encontrado(s).", caminho, len(mal_formados))
+
+    return mal_formados
     
 
 def ler_csv(caminho):
-    try:
-
-        with open(caminho, newline="", encoding="utf-8") as ficheiro:
-            leitor = csv.DictReader(ficheiro)
-            registos = list(leitor)
-        
-    except FileNotFoundError:
-        print(f"Ficheiro {caminho} não encontrado\nVerifique se os dados se encontram no caminho certo")
+    """
+    Lê um ficheiro CSV e devolve a lista de registos bem formados (sem chaves
+    nem valores `None` introduzidos por linhas com número incorreto de colunas).
+    """
+    registos = _ler_registos_brutos(caminho)
+    if not registos:
         return []
-    bons = [dic for dic in registos if None not in dic.keys() and None not in dic.values()]
-    retirados = len(registos) - len(bons)
+
+    registos_validos: list[dict[str, str]] = [
+        {str(chave): str(valor) for chave, valor in registo.items()}
+        for registo in registos
+        if None not in registo.keys() and None not in registo.values()
+    ]
+
+    retirados = len(registos) - len(registos_validos)
     if retirados > 0:
-        print(f"{retirados} foram retirados da lista de dicionarios\nPara verificar o dicionario que não esta na estrutura bem formulada por favor rode a funçao:\nLista_Mal_Forumlada dentro da funçao csv")
-    return bons
+        logger.warning(
+            "%s: %d linha(s) mal formada(s) removida(s). Use dic_mal_formulado() para inspecionar.",
+            caminho,
+            retirados,
+        )
+
+    return registos_validos
 
 
 def verificar_colunas(registos, colunas_esperadas):
@@ -62,37 +104,23 @@ def verificar_colunas(registos, colunas_esperadas):
     return True
 
 
-def carregar_titulos(caminho=CAMINHO_TITULOS):
-    pass
-"""""
+def carregar_titulos(caminho: str = CAMINHO_TITULOS) -> list[dict[str, str]]:
+    """
+    Carrega e valida os registos do ficheiro de títulos (`titles.csv`).
+    Devolve a lista de dicionários se as colunas esperadas existirem, ou `[]` caso contrário.
+    """
     titulos = ler_csv(caminho)
-    if verificar_colunas(caminho, COLUNAS_TITULOS):
-        return titulos
-    return 
-"""""
-
-def carregar_creditos(caminho=CAMINHO_CREDITOS):
-    pass
+    if not verificar_colunas(titulos, COLUNAS_TITULOS):
+        return []
+    return titulos
 
 
-
-if __name__ == "__main__":
+def carregar_creditos(caminho: str = CAMINHO_CREDITOS) -> list[dict[str, str]]:
     """
-    CAMINHO_TESTE = "dados/testes.csv"
-
-    linhas = [
-        ["id", "title", "type"],
-        ["tm1", "Rocky", "MOVIE"],
-        ["tm2", "Dark"],
-        ["tm3", "Up", "MOVIE", "extra"],
-        ["tm4", "", "MOVIE"],
-    ]
-
-    with open(CAMINHO_TESTE, "w", newline="", encoding = "utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerows(linhas)
-    
-    for registo in ler_csv(CAMINHO_TESTE):
-        print(registo)
+    Carrega e valida os registos do ficheiro de créditos (`credits.csv`).
+    Devolve a lista de dicionários se as colunas esperadas existirem, ou `[]` caso contrário.
     """
-    
+    creditos = ler_csv(caminho)
+    if not verificar_colunas(creditos, COLUNAS_CREDITOS):
+        return []
+    return creditos

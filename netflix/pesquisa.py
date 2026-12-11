@@ -2,14 +2,197 @@
 # - cada criterio e uma funcao que diz se um titulo cumpre ou nao
 # - a pesquisa aplica os criterios recebidos, sem uma funcao por combinacao
 # - exemplo a suportar: filmes de acao, depois de 2015, com rating imdb acima de 7.5
-import logging                      # Regista eventos/avisos no log do projeto
-from typing import Any, Callable      # Permite tipar funções critério e registos do catálogo
 
-# Logger específico deste módulo ("netflix.pesquisa")
+import logging
+from typing import Any, Callable
+
 logger = logging.getLogger(__name__)
 
 # Tipo que representa uma função que avalia um título e devolve True/False
 CriterioFn = Callable[[dict[str, Any]], bool]
+
+
+def _extrair_titulos(
+    catalogo: dict[str, dict[str, Any]] | list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Função auxiliar interna: recebe o catálogo (seja um dicionário {id: título} ou
+    uma lista de títulos) e devolve sempre uma lista com os dicionários de cada título.
+    """
+    if isinstance(catalogo, dict):
+        return list(catalogo.values())
+    if isinstance(catalogo, list):
+        return catalogo
+
+    logger.warning("Tipo de catálogo inesperado: %s", type(catalogo).__name__)
+    return []
+
+
+def _criterio_intervalo(
+    campo: str,
+    tipo_numerico: type[int] | type[float],
+    minimo: int | float | None = None,
+    maximo: int | float | None = None,
+) -> CriterioFn:
+    """
+    Função auxiliar interna: cria e devolve uma função de filtro para campos numéricos
+    (como `release_year`, `imdb_score` ou `runtime`), verificando limites `minimo` e `maximo`.
+    """
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        """
+        Função interna avaliada para cada título: lê o campo numérico pedido,
+        converte-o com segurança e devolve True se cumprir os limites mínimo/máximo
+        (ou False caso falte valor quando há limite, ou seja inválido).
+        """
+        valor = titulo.get(campo)
+
+        # Se não há valor e não há limites definidos, não restringe
+        if valor is None:
+            return minimo is None and maximo is None
+
+        try:
+            numero = tipo_numerico(valor)
+        except (TypeError, ValueError):
+            logger.warning("Valor inválido no campo %r (%r) em %s", campo, valor, titulo.get("id"))
+            return False
+
+        if minimo is not None and numero < minimo:
+            return False
+        if maximo is not None and numero > maximo:
+            return False
+
+        return True
+
+    return _predicado
+
+
+def _criterio_igualdade_texto(
+    campo: str, valor_alvo: str, fallback: str | None = None
+) -> CriterioFn:
+    """
+    Função auxiliar interna: cria e devolve uma função de filtro que compara
+    um campo de texto do título (com chave alternativa opcional `fallback`) com
+    `valor_alvo`, ignorando espaços nas pontas e maiúsculas/minúsculas.
+    """
+    alvo = str(valor_alvo or "").strip().lower()
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        """
+        Função interna avaliada para cada título: extrai o campo de texto (ou o
+        `fallback` se o principal estiver vazio) e devolve True apenas se coincidir
+        exatamente com `alvo` de forma normalizada.
+        """
+        if not alvo:
+            return True
+
+        atual = titulo.get(campo) or (titulo.get(fallback) if fallback else None)
+        if not atual:
+            return False
+
+        return str(atual).strip().lower() == alvo
+
+    return _predicado
+
+
+def criterio_titulo(texto: str) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que verifica se `texto` aparece em
+    qualquer parte do título (`title`) do registo, ignorando maiúsculas/minúsculas.
+    """
+    alvo = str(texto or "").strip().lower()
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        """
+        Função interna avaliada para cada título: devolve True se `alvo` estiver
+        contido no nome do título (`title`), ou False caso o título não tenha nome.
+        """
+        if not alvo:
+            return True
+        nome = titulo.get("title")
+        return bool(nome) and alvo in str(nome).strip().lower()
+
+    return _predicado
+
+
+def criterio_tipo(tipo: str) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que filtra títulos pelo seu tipo
+    (por exemplo `'MOVIE'` ou `'SHOW'`), ignorando maiúsculas/minúsculas.
+    """
+    return _criterio_igualdade_texto("type", tipo, fallback="show_type")
+
+
+def criterio_anos(minimo: int | None = None, maximo: int | None = None) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que filtra títulos pelo ano de lançamento
+    (`release_year`), aceitando `minimo`, `maximo`, ambos ou nenhum (limites inclusivos).
+    """
+    return _criterio_intervalo("release_year", int, minimo=minimo, maximo=maximo)
+
+
+def criterio_genero(genero: str) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que verifica se o `genero` indicado
+    consta na lista `genres` do título, ignorando maiúsculas/minúsculas e espaços.
+    """
+    alvo = str(genero or "").strip().lower()
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        """
+        Função interna avaliada para cada título: percorre a lista `genres` do
+        título e devolve True se pelo menos um género corresponder a `alvo`.
+        """
+        if not alvo:
+            return True
+        generos = titulo.get("genres") or []
+        return any(str(g).strip().lower() == alvo for g in generos if g is not None)
+
+    return _predicado
+
+
+def criterio_certificacao(certificacao: str) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que filtra títulos pela classificação
+    etária (`age_certification`, ex.: `'PG-13'`, `'TV-MA'`), sem distinguir maiúsculas.
+    """
+    return _criterio_igualdade_texto("age_certification", certificacao, fallback="age_certifications")
+
+
+def criterio_rating(minimo: float | None = None, maximo: float | None = None) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que filtra títulos pela pontuação IMDb
+    (`imdb_score`) dentro do intervalo `[minimo, maximo]` (limites inclusivos).
+    """
+    return _criterio_intervalo("imdb_score", float, minimo=minimo, maximo=maximo)
+
+
+def criterio_pais(pais: str) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que verifica se o código de `pais`
+    aparece na lista `production_countries` do título, ignorando maiúsculas/minúsculas.
+    """
+    alvo = str(pais or "").strip().lower()
+
+    def _predicado(titulo: dict[str, Any]) -> bool:
+        """
+        Função interna avaliada para cada título: verifica se algum país em
+        `production_countries` corresponde a `alvo` e devolve True ou False.
+        """
+        if not alvo:
+            return True
+        paises = titulo.get("production_countries") or []
+        return any(str(p).strip().lower() == alvo for p in paises if p is not None)
+
+    return _predicado
+
+
+def criterio_duracao(minimo: int | None = None, maximo: int | None = None) -> CriterioFn:
+    """
+    Cria e devolve uma função critério que filtra títulos pela duração (`runtime`,
+    em minutos) dentro do intervalo `[minimo, maximo]` (limites inclusivos).
+    """
+    return _criterio_intervalo("runtime", int, minimo=minimo, maximo=maximo)
 
 
 def pesquisar(
@@ -17,19 +200,11 @@ def pesquisar(
     criterios: list[CriterioFn] | tuple[CriterioFn, ...] | dict[str, CriterioFn] | None,
 ) -> list[dict[str, Any]]:
     """
-    Aplica todos os critérios recebidos sobre o catálogo (seja dicionário indexado por id
-    ou lista de títulos) e devolve a lista de títulos que cumprem todas as condições.
+    Função principal de pesquisa: aplica em simultâneo todos os critérios recebidos
+    sobre o `catalogo` e devolve a lista de títulos que cumprem todas as condições.
     """
-    # Obtém os registos independentemente de `catalogo` ser dict (`id -> titulo`) ou list
-    if isinstance(catalogo, dict):
-        titulos = list(catalogo.values())
-    elif isinstance(catalogo, list):
-        titulos = catalogo
-    else:
-        logger.warning("Tipo de catálogo inesperado em pesquisar(): %s", type(catalogo).__name__)
-        return []
+    titulos = _extrair_titulos(catalogo)
 
-    # Normaliza `criterios` para uma lista de funções chamáveis
     if not criterios:
         lista_criterios: list[CriterioFn] = []
     elif isinstance(criterios, dict):
@@ -37,12 +212,10 @@ def pesquisar(
     else:
         lista_criterios = [fn for fn in criterios if callable(fn)]
 
-    resultados: list[dict[str, Any]] = []
-
-    for titulo in titulos:
-        # `all(...)` devolve True apenas se o título passar em TODOS os critérios
-        if all(criterio(titulo) for criterio in lista_criterios):
-            resultados.append(titulo)
+    resultados = [
+        titulo for titulo in titulos
+        if all(criterio(titulo) for criterio in lista_criterios)
+    ]
 
     logger.info(
         "Pesquisa concluída com %d critério(s): %d resultado(s) encontrado(s).",
@@ -50,186 +223,17 @@ def pesquisar(
         len(resultados),
     )
     return resultados
-    
 
-def criterio_titulo(texto):
+
+def procurar_por_nome(
+    catalogo: dict[str, dict[str, Any]] | list[dict[str, Any]],
+    nome_procurado: str,
+) -> list[dict[str, Any]]:
     """
-    Cria um critério que verifica se `texto` aparece dentro do título (`title`)
-    do registo, ignorando maiúsculas/minúsculas e espaços nas pontas.
+    Função auxiliar de conveniência: procura no catálogo todos os títulos cujo
+    nome contenha `nome_procurado` e devolve-os numa lista (preservando duplicados).
     """
-    alvo = str(texto or "").strip().lower()
-
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        # Se não foi passado texto útil, não filtra (aceita qualquer título)
-        if not alvo:
-            return True
-
-        nome = titulo.get("title")
-        # Se o título não tiver nome (None ou vazio), não cumpre o critério
-        if not nome:
-            return False
-
-        return alvo in str(nome).strip().lower()
-
-    return _predicado
-
-
-def criterio_tipo(tipo):
-    """
-    Cria um critério que filtra pelo tipo de conteúdo (ex.: 'MOVIE' ou 'SHOW',
-    ou equivalentes em texto), ignorando maiúsculas/minúsculas.
-    """
-    alvo = str(tipo or "").strip().lower()
-
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        if not alvo:
-            return True
-
-        # Em organizacao.py guardamos 'type' e também 'show_type' por compatibilidade
-        tipo_titulo = titulo.get("type") or titulo.get("show_type")
-        if not tipo_titulo:
-            return False
-
-        return str(tipo_titulo).strip().lower() == alvo
-
-    return _predicado
-
-
-def criterio_anos(minimo=None, maximo=None):
-    """
-    Cria um critério que filtra títulos pelo ano de lançamento, aceitando valores
-    mínimo e máximo (inclusive). Se não for passado nenhum valor, não filtra.
-    """
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        ano = titulo.get("release_year")
-        if ano is None:
-            return False
-
-        try:
-            ano = int(ano)
-        except (ValueError, TypeError):
-            logger.warning("Ano de lançamento inválido em %r: %s", titulo, ano)
-            return False
-
-        if minimo is not None and ano < minimo:
-            return False
-        if maximo is not None and ano > maximo:
-            return False
-
-        return True
-
-    return _predicado
-
-
-
-def criterio_genero(genero):
-    """
-    Cria um critério que verifica se `genero` aparece na lista de gêneros (`genres`)
-    do registo, ignorando maiúsculas/minúsculas e espaços nas pontas
-    """
-    alvo = str(genero or "").strip().lower()
-
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        if not alvo:
-            return True
-
-        generos = titulo.get("genres")
-        if not generos:
-            return False
-
-        # Converte cada gênero para string, remove espaços e ignora maiúsculas/minúsculas
-        generos_normalizados = [str(g).strip().lower() for g in generos]
-        return alvo in generos_normalizados
-
-    return _predicado
-
-
-def criterio_certificacao(certificacao: str) -> CriterioFn:
-    """
-    Cria um critério que filtra pela classificação etária (`age_certification`),
-    ex.: 'PG-13', 'TV-MA', 'R', ignorando maiúsculas/minúsculas
-    """
-    alvo = str(certificacao or "").strip().lower()
-
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        if not alvo:
-            return True
-
-        cert = titulo.get("age_certification") or titulo.get("age_certifications")
-        if not cert:
-            return False
-
-        return str(cert).strip().lower() == alvo
-
-    return _predicado
-
-
-def criterio_rating(minimo: float | None = None, maximo: float | None = None) -> CriterioFn:
-    """
-    Cria um critério para intervalo de rating IMDb (`imdb_score`), aceitando
-    apenas `minimo`, apenas `maximo`, ou ambos
-    """
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        score = titulo.get("imdb_score")
-        # Títulos sem classificação IMDb (None) não satisfazem um filtro de rating
-        if score is None:
-            return minimo is None and maximo is None
-
-        try:
-            score_num = float(score)
-        except (TypeError, ValueError):
-            return False
-
-        if minimo is not None and score_num < minimo:
-            return False
-        if maximo is not None and score_num > maximo:
-            return False
-
-        return True
-
-    return _predicado
-
-
-def criterio_pais(pais: str) -> CriterioFn:
-    """
-    Cria um critério que verifica se o título foi produzido no `pais` indicado
-    (ex.: 'US', 'JP', 'GB'), ignorando maiúsculas/minúsculas
-    """
-    alvo = str(pais or "").strip().lower()
-
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        if not alvo:
-            return True
-
-        paises = titulo.get("production_countries") or []
-        if isinstance(paises, list):
-            return any(str(p).strip().lower() == alvo for p in paises if p is not None)
-
-        return False
-
-    return _predicado
-
-
-def criterio_duracao(minimo: int | None = None, maximo: int | None = None) -> CriterioFn:
-    """
-    Cria um critério para intervalo de duração (`runtime`, em minutos),
-    aceitando apenas `minimo`, apenas `maximo`, ou ambos
-    """
-    def _predicado(titulo: dict[str, Any]) -> bool:
-        duracao = titulo.get("runtime")
-        if duracao is None:
-            return minimo is None and maximo is None
-
-        try:
-            duracao_num = int(duracao)
-        except (TypeError, ValueError):
-            return False
-
-        if minimo is not None and duracao_num < minimo:
-            return False
-        if maximo is not None and duracao_num > maximo:
-            return False
-
-        return True
-
-    return _predicado
+    termo = str(nome_procurado or "").strip()
+    if not termo:
+        return []
+    return pesquisar(catalogo, [criterio_titulo(termo)])
