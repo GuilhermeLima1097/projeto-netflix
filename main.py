@@ -1,5 +1,4 @@
 import logging
-from pathlib import Path
 
 from netflix import (
     analise,
@@ -12,54 +11,63 @@ from netflix import (
     temporal,
 )
 
-
-def main()-> None:
-    configurar_logging("logs/projeto.log")
-    logger.info("Início da execução do projeto.")
-
-    # Aqui chamas carregamento, organizacao, pesquisa, analise, pessoas, recomendacao...
-
-    logger.info("Fim da execução do projeto.")
-    # 2. carregar titulos e creditos
-    # 3. organizar os dados
-    # 4. exemplos de pesquisa
-    # 5. exemplos de analise do catalogo
-    # 6. exemplos sobre atores e realizadores
-    # 7. exemplo de recomendacao
-    # 8. exemplos de analise temporal
-
 logger = logging.getLogger(__name__)
 
 
-def configurar_logging(
-    caminho_log: str = "logs/projeto.log",
-    nivel: int = logging.INFO,
-) -> None:
-    """Configura o logging para escrever num ficheiro e também na consola."""
-    ficheiro = Path(caminho_log)
-    ficheiro.parent.mkdir(parents=True, exist_ok=True)
+def main() -> None:
+    # 1. configurar o log e registar o inicio
+    registo.configurar_log()
+    inicio = registo.registar_inicio()
 
-    logger_raiz = logging.getLogger()
-    logger_raiz.setLevel(nivel)
+    try:
+        # 2. carregar titulos e creditos
+        titulos = carregamento.carregar_titulos()
+        creditos = carregamento.carregar_creditos()
+        if not titulos:
+            logger.error("Sem titulos carregados: a execucao termina aqui.")
+            return
 
-    if logger_raiz.handlers:
-        logger_raiz.handlers.clear()
+        # 3. organizar os dados
+        catalogo = organizacao.construir_catalogo(titulos)
+        indice_creditos = organizacao.construir_indice_creditos(creditos)
 
-    formatter = logging.Formatter(
-        fmt="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+        # 4. exemplos de pesquisa
+        # 5. exemplos de analise do catalogo
+        # 6. exemplos sobre atores e realizadores
+        # 7. exemplo de recomendacao
 
-    file_handler = logging.FileHandler(ficheiro, mode="a", encoding="utf-8")
-    file_handler.setLevel(nivel)
-    file_handler.setFormatter(formatter)
+        # 8. exemplos de analise temporal
+        por_ano = temporal.titulos_por_ano(catalogo)
+        assert sum(por_ano.values()) == len(catalogo), "a contagem por ano tem de cobrir todos os titulos"
 
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(nivel)
-    console_handler.setFormatter(formatter)
+        print("\nTitulos lancados nos ultimos anos:")
+        filmes = temporal.filmes_por_ano(catalogo)
+        series = temporal.series_por_ano(catalogo)
+        for ano in range(2018, 2024):
+            print(f"  {ano}: {por_ano.get(ano, 0):4d} titulos ({filmes.get(ano, 0)} filmes, {series.get(ano, 0)} series)")
 
-    logger_raiz.addHandler(file_handler)
-    logger_raiz.addHandler(console_handler)
+        print("\nPeso do drama e da comedia por periodo (% dos titulos):")
+        for periodo, generos in temporal.evolucao_generos(catalogo, generos=["drama", "comedy"]).items():
+            print(f"  {periodo}-{periodo + 4}: {generos}")
+
+        print("\nRating IMDb medio e duracao media dos filmes por periodo:")
+        ratings = temporal.evolucao_ratings(catalogo)
+        duracao = temporal.evolucao_duracao(catalogo)
+        for periodo in ratings:
+            print(f"  {periodo}-{periodo + 4}: rating {ratings[periodo]['media']} | {duracao[periodo]['media']} min")
+
+        print("\nPaises com mais producoes por periodo (% dos titulos):")
+        for periodo, paises in temporal.evolucao_paises(catalogo, n=3).items():
+            print(f"  {periodo}-{periodo + 4}: {paises}")
+
+    except Exception:
+        # qualquer erro inesperado fica registado no log com o traceback completo
+        logger.exception("Erro inesperado durante a execucao")
+        raise
+
+    finally:
+        # 9. registar o fim (corre sempre, mesmo que haja erro)
+        registo.registar_fim(inicio)
 
 
 if __name__ == "__main__":
