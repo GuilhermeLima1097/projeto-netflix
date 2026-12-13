@@ -34,6 +34,17 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b)
 
 
+def caracteristicas(titulo: dict[str, Any]) -> dict[str, Any]:
+    """Extrai do título as características usadas para comparar com outros títulos."""
+    return {
+        "generos": set(titulo.get("genres") or []),
+        "paises": set(titulo.get("production_countries") or []),
+        "tipo": titulo.get("type"),
+        "ano": titulo.get("release_year"),
+        "descricao": _palavras_chave(titulo.get("description")),
+    }
+
+
 def similaridade(titulo_a: dict[str, Any], titulo_b: dict[str, Any]) -> float:
     """Calcula a similaridade entre dois títulos (de 0.0 a 1.0) sem ML."""
     a = caracteristicas(titulo_a)

@@ -72,18 +72,18 @@ def converter_titulo(registo: dict[str, Any]) -> dict[str, Any]:
             return None
 
         s = str(bruto).strip()
-        # No CSV, valores em falta vêm vazios (""); se vier "nan", também tratamos como ausência de dado[cite: 2, 10]
+        # No CSV, valores em falta vêm vazios (""); se vier "nan", também tratamos como ausência de dado
         if not s or s.lower() == "nan":
             return None
 
         try:
-            # float(s) antes de int(...) permite converter strings como "1.0" (ex.: em 'seasons') sem erro[cite: 2, 10]
+            # float(s) antes de int(...) permite converter strings como "1.0" (ex.: em 'seasons') sem erro
             return int(float(s))
         except ValueError:
             logger.warning("Valor inteiro inválido em %s (%s): %r", titulo_id, chave, bruto)
             return None
 
-    # Função interna para converter campos decimais (imdb_score, imdb_votes, tmdb_popularity, tmdb_score)[cite: 2, 10]
+    # Função interna para converter campos decimais (imdb_score, imdb_votes, tmdb_popularity, tmdb_score)
     def _float_ou_none(chave: str) -> float | None:
         bruto = registo.get(chave)
         if bruto is None:
@@ -95,18 +95,18 @@ def converter_titulo(registo: dict[str, Any]) -> dict[str, Any]:
 
         try:
             valor = float(s)
-            # Em Python, NaN é o único valor diferente de si próprio (valor != valor); devolve None se for NaN[cite: 10]
+            # Em Python, NaN é o único valor diferente de si próprio (valor != valor); devolve None se for NaN
             return None if valor != valor else valor
         except ValueError:
             logger.warning("Valor float inválido em %s (%s): %r", titulo_id, chave, bruto)
             return None
 
-    # Devolve o registo já estruturado e pronto para pesquisa, análise, gráficos temporais e recomendações[cite: 3, 4, 10]
+    # Devolve o registo já estruturado e pronto para pesquisa, análise, gráficos temporais e recomendações
     return {
         "id": titulo_id,
         "title": titulo_nome,
         "type": tipo,
-        "show_type": tipo,  # Mantém também esta chave caso outro módulo use 'show_type'[cite: 2, 10]
+        "show_type": tipo,  # Mantém também esta chave caso outro módulo use 'show_type'
         "description": descricao,
         "release_year": _int_ou_none("release_year"),
         "age_certification": classificacao,
@@ -124,7 +124,7 @@ def converter_titulo(registo: dict[str, Any]) -> dict[str, Any]:
 def construir_catalogo(titulos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """
     Recebe a lista de títulos lidos do CSV e constrói um dicionário onde a chave é o `id`
-    do título e o valor é o dicionário já limpo e convertido[cite: 2, 3, 10].
+    do título e o valor é o dicionário já limpo e convertido.
     """
     catalogo: dict[str, dict[str, Any]] = {}
     ignorados = 0
@@ -133,18 +133,18 @@ def construir_catalogo(titulos: list[dict[str, Any]]) -> dict[str, dict[str, Any
         try:
             titulo = converter_titulo(registo)
 
-            # Avisa no log se houver dois títulos com o mesmo id, mas continua a executar[cite: 4]
+            # Avisa no log se houver dois títulos com o mesmo id, mas continua a executar
             if titulo["id"] in catalogo:
                 logger.warning("ID duplicado encontrado no catálogo: %s", titulo["id"])
 
-            # Guarda o título no dicionário usando o seu id como chave (acesso rápido O(1))[cite: 10]
+            # Guarda o título no dicionário usando o seu id como chave (acesso rápido O(1))
             catalogo[titulo["id"]] = titulo
         except ValueError as exc:
-            # Se um registo não tiver id, ignora essa linha e regista o erro em vez de parar o programa[cite: 4]
+            # Se um registo não tiver id, ignora essa linha e regista o erro em vez de parar o programa
             ignorados += 1
             logger.error("Erro ao converter título: %s", exc)
 
-    # Regista um resumo no log sobre quantos títulos ficaram disponíveis[cite: 4]
+    # Regista um resumo no log sobre quantos títulos ficaram disponíveis
     logger.info("Catálogo construído: %d títulos válidos (%d ignorados).", len(catalogo), ignorados)
     return catalogo
 
@@ -154,13 +154,13 @@ def construir_indice_creditos(
 ) -> dict[str, list[dict[str, Any]]]:
     """
     Organiza os dados de credits.csv num dicionário que liga cada `id` de título
-    à lista de pessoas (atores e realizadores) que participaram nele[cite: 2, 3, 10].
+    à lista de pessoas (atores e realizadores) que participaram nele.
     """
     indice: dict[str, list[dict[str, Any]]] = {}
     total_validos = 0
 
     for registo in creditos:
-        # Extrai id do título e nome da pessoa; ambos são necessários para relacionar créditos[cite: 2, 3, 10]
+        # Extrai id do título e nome da pessoa; ambos são necessários para relacionar créditos
         titulo_id = str(registo.get("id") or "").strip()
         nome = str(registo.get("name") or "").strip()
 
@@ -170,13 +170,13 @@ def construir_indice_creditos(
 
         person_id = str(registo.get("person_id") or "").strip() or None
 
-        # No CSV real a coluna é 'character', mas o enunciado refere 'character_name'; guardamos ambos[cite: 2, 10]
+        # No CSV real a coluna é 'character', mas o enunciado refere 'character_name'; guardamos ambos
         personagem = (
             str(registo.get("character") or registo.get("character_name") or "").strip()
             or None
         )
 
-        # Papel no título (ex.: 'ACTOR' ou 'DIRECTOR')[cite: 2, 10]
+        # Papel no título (ex.: 'ACTOR' ou 'DIRECTOR')
         role = str(registo.get("role") or "").strip() or None
 
         credito_limpo = {
@@ -188,7 +188,7 @@ def construir_indice_creditos(
             "role": role,
         }
 
-        # Se ainda não existe entrada para este título no índice, cria uma lista vazia e acrescenta o crédito[cite: 10]
+        # Se ainda não existe entrada para este título no índice, cria uma lista vazia e acrescenta o crédito
         indice.setdefault(titulo_id, []).append(credito_limpo)
         total_validos += 1
 
