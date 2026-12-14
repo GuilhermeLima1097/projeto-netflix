@@ -186,3 +186,135 @@ def rating_por_genero_e_periodo(catalogo, generos, tamanho_periodo=5, ano_minimo
         resultado[periodo] = {g: medias.get(g) for g in generos}
     return resultado
 
+
+def _quartis(valores):
+    """Limites dos quartis (Q1, mediana, Q3) de uma lista de numeros."""
+    v = sorted(valores)
+    return v[len(v) // 4], statistics.median(v), v[(3 * len(v)) // 4]
+
+
+def _do_tipo(catalogo, tipo):
+    """Titulos do catalogo, so filmes ("MOVIE") ou so series ("SHOW") se `tipo` for dado."""
+    return [t for t in _titulos(catalogo) if tipo is None or t.get("type") == tipo]
+
+
+def comparar_imdb_tmdb(catalogo, tipo=None):
+    """
+    Compara as notas dos dois sites nos titulos que tem as duas:
+    {"n", "media_imdb", "media_tmdb", "mediana_imdb", "mediana_tmdb",
+     "diferenca_media", "longe", "correlacao"}.
+    `longe` e a percentagem de titulos em que as notas diferem mais de 1 ponto;
+    `correlacao` vai de -1 a 1 (1 = os dois sites ordenam os titulos da mesma forma).
+    """
+    pares = [(t["imdb_score"], t["tmdb_score"]) for t in _do_tipo(catalogo, tipo)
+             if t.get("imdb_score") is not None and t.get("tmdb_score")]
+    if len(pares) < 2:
+        logger.warning("Poucos titulos com as duas notas (tipo=%s)", tipo)
+        return None
+    imdb = [a for a, _ in pares]
+    tmdb = [b for _, b in pares]
+    return {
+        "n": len(pares),
+        "media_imdb": round(statistics.mean(imdb), 2),
+        "media_tmdb": round(statistics.mean(tmdb), 2),
+        "mediana_imdb": statistics.median(imdb),
+        "mediana_tmdb": round(statistics.median(tmdb), 2),
+        "diferenca_media": round(statistics.mean(b - a for a, b in pares), 2),
+        "longe": round(100 * sum(1 for a, b in pares if abs(a - b) > 1) / len(pares), 1),
+        "correlacao": round(statistics.correlation(imdb, tmdb), 2),
+    }
+
+
+def rating_por_popularidade(catalogo, tipo=None, nota="imdb_score"):
+    """
+    Divide os titulos em 4 grupos de popularidade TMDB (quartis) e da a nota
+    media e mediana de cada grupo: [(grupo, n, media, mediana, acima), ...].
+    `acima` e a percentagem do grupo com nota acima da mediana de todos.
+    Usa quartis porque a popularidade tem valores extremos (poucos titulos
+    muito populares), que estragariam uma media ou uma correlacao simples.
+    `nota` pode ser "imdb_score" ou "tmdb_score".
+    """
+    titulos = [t for t in _do_tipo(catalogo, tipo)
+               if t.get("tmdb_popularity") is not None and t.get(nota) is not None]
+    if len(titulos) < 4:
+        return []
+    q1, q2, q3 = _quartis([t["tmdb_popularity"] for t in titulos])
+    mediana_geral = statistics.median(t[nota] for t in titulos)
+    grupos = {"1. menos populares": [], "2.": [], "3.": [], "4. mais populares": []}
+    nomes = list(grupos)
+    for t in titulos:
+        p = t["tmdb_popularity"]
+        i = 0 if p <= q1 else 1 if p <= q2 else 2 if p <= q3 else 3
+        grupos[nomes[i]].append(t[nota])
+    return [
+        (g, len(v), round(statistics.mean(v), 2), round(statistics.median(v), 2),
+         round(100 * sum(1 for x in v if x > mediana_geral) / len(v), 1))
+        for g, v in grupos.items() if v
+    ]
+
+
+def _resumo_grupos(grupos, campo_votos=True):
+    """[(grupo, n, media, mediana, votos_medios), ...] a partir de {grupo: [titulos]}."""
+    resultado = []
+    for g, ts in grupos.items():
+        if ts:
+            notas = [t["imdb_score"] for t in ts]
+            votos = statistics.mean(int(t.get("imdb_votes") or 0) for t in ts)
+            resultado.append((g, len(ts), round(statistics.mean(notas), 2),
+                              statistics.median(notas), int(votos)))
+    return resultado
+
+
+def rating_por_temporadas(catalogo, genero=None):
+    """
+    Nas series: rating IMDb medio, mediano e votos medios por numero de temporadas:
+    [(grupo, n, media, mediana, votos_medios), ...]. Com `genero`, so as series desse genero.
+    """
+    grupos = {"1 temporada": [], "2 temporadas": [], "3 temporadas": [], "4 a 5": [], "6 ou mais": []}
+    nomes = list(grupos)
+    for t in _do_tipo(catalogo, "SHOW"):
+        s = t.get("seasons")
+        if not s or t.get("imdb_score") is None:
+            continue
+        if genero and genero not in (t.get("genres") or []):
+            continue
+        i = 0 if s == 1 else 1 if s == 2 else 2 if s == 3 else 3 if s <= 5 else 4
+        grupos[nomes[i]].append(t)
+    return _resumo_grupos(grupos)
+
+
+def rating_por_duracao(catalogo, tipo="MOVIE"):
+    """
+    Rating IMDb por duracao (runtime, em minutos): [(grupo, n, media, mediana, votos_medios), ...].
+    Duracao 0 conta como em falta.
+    """
+    if tipo == "SHOW":
+        limites = [(0, 20, "ate 20 min"), (20, 30, "21-30"), (30, 45, "31-45"), (45, 60, "46-60"), (60, 10**6, "mais de 60")]
+    else:
+        limites = [(0, 80, "ate 80 min"), (80, 100, "81-100"), (100, 120, "101-120"), (120, 150, "121-150"), (150, 10**6, "mais de 150")]
+    grupos = {nome: [] for _, _, nome in limites}
+    for t in _do_tipo(catalogo, tipo):
+        d = t.get("runtime")
+        if not d or t.get("imdb_score") is None:
+            continue
+        for a, b, nome in limites:
+            if a < d <= b:
+                grupos[nome].append(t)
+                break
+    return _resumo_grupos(grupos)
+
+
+def rating_por_classificacao(catalogo, minimo_titulos=30):
+    """
+    Rating IMDb por classificacao etaria (age_certification, ex: TV-MA, PG-13):
+    [(classificacao, n, media, mediana, votos_medios), ...], da melhor media para a pior.
+    Titulos sem classificacao ficam de fora.
+    """
+    grupos = {}
+    for t in _titulos(catalogo):
+        c = t.get("age_certification")
+        if c and t.get("imdb_score") is not None:
+            grupos.setdefault(c, []).append(t)
+    grupos = {c: ts for c, ts in grupos.items() if len(ts) >= minimo_titulos}
+    return sorted(_resumo_grupos(grupos), key=lambda x: x[2], reverse=True)
+
