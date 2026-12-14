@@ -318,3 +318,121 @@ def rating_por_classificacao(catalogo, minimo_titulos=30):
     grupos = {c: ts for c, ts in grupos.items() if len(ts) >= minimo_titulos}
     return sorted(_resumo_grupos(grupos), key=lambda x: x[2], reverse=True)
 
+
+def concordancia_por_votos(catalogo, limites=(0, 1000, 10000, 100000)):
+    """
+    Mostra se o IMDb e o TMDB concordam mais quando ha mais votos no IMDb:
+    [(minimo_votos, n, correlacao, longe), ...]; `longe` = % de titulos com notas a mais de 1 ponto.
+    """
+    resultado = []
+    for minimo in limites:
+        pares = [(t["imdb_score"], t["tmdb_score"]) for t in _titulos(catalogo)
+                 if t.get("imdb_score") is not None and t.get("tmdb_score")
+                 and (t.get("imdb_votes") or 0) >= minimo]
+        if len(pares) < 2:
+            continue
+        imdb = [a for a, _ in pares]
+        tmdb = [b for _, b in pares]
+        longe = 100 * sum(1 for a, b in pares if abs(a - b) > 1) / len(pares)
+        resultado.append((minimo, len(pares), round(statistics.correlation(imdb, tmdb), 2), round(longe, 1)))
+    return resultado
+
+
+def melhores_nota_combinada(catalogo, n=10, minimo_votos=10000, tipo=None):
+    """
+    Titulos ordenados pela media das duas notas, (IMDb + TMDB) / 2, so com pelo menos
+    `minimo_votos` votos no IMDb (o TMDB nao traz votos, por isso o minimo e posto no IMDb):
+    [(titulo, nota_combinada), ...].
+    """
+    titulos = [t for t in _do_tipo(catalogo, tipo)
+               if t.get("imdb_score") is not None and t.get("tmdb_score")
+               and (t.get("imdb_votes") or 0) >= minimo_votos]
+    ordenados = sorted(titulos, key=lambda t: (t["imdb_score"] + t["tmdb_score"]) / 2, reverse=True)
+    return [(t, round((t["imdb_score"] + t["tmdb_score"]) / 2, 2)) for t in ordenados[:n]]
+
+
+def diferenca_sites_por_grupo(catalogo, campo="genres", minimo_titulos=30, minimo_votos=MINIMO_VOTOS):
+    """
+    Diferenca media TMDB - IMDb por genero ("genres") ou por pais ("production_countries"),
+    so em titulos com as duas notas e pelo menos `minimo_votos` votos no IMDb:
+    [(valor, diferenca_media, n), ...], do grupo que o TMDB mais penaliza ao que mais favorece.
+    Mostra onde os publicos dos dois sites pensam de forma diferente.
+    """
+    diferencas = {}
+    for t in _titulos(catalogo):
+        if t.get("imdb_score") is None or not t.get("tmdb_score") or (t.get("imdb_votes") or 0) < minimo_votos:
+            continue
+        for valor in t.get(campo) or []:
+            diferencas.setdefault(valor, []).append(t["tmdb_score"] - t["imdb_score"])
+    resultado = [(v, round(statistics.mean(d), 2), len(d)) for v, d in diferencas.items() if len(d) >= minimo_titulos]
+    return sorted(resultado, key=lambda x: x[1])
+
+
+def mais_votado_por_genero(catalogo):
+    """O titulo com mais votos IMDb em cada genero: {genero: titulo}."""
+    melhor = {}
+    for t in _titulos(catalogo):
+        votos = t.get("imdb_votes") or 0
+        for g in t.get("genres") or []:
+            if votos and (g not in melhor or votos > melhor[g]["imdb_votes"]):
+                melhor[g] = t
+    return dict(sorted(melhor.items()))
+
+
+def pares_de_generos(catalogo, minimo_titulos=30, minimo_votos=MINIMO_VOTOS):
+    """
+    Combinacoes de dois generos no mesmo titulo (ex: crime + drama):
+    lista de (genero_a, genero_b, n_titulos, rating_medio) com pelo menos `minimo_titulos` titulos,
+    ordenada do par mais frequente para o menos frequente.
+    """
+    notas = {}
+    for t in _avaliados(_titulos(catalogo), minimo_votos):
+        generos = sorted(set(t.get("genres") or []))
+        for i, a in enumerate(generos):
+            for b in generos[i + 1:]:
+                notas.setdefault((a, b), []).append(t["imdb_score"])
+    resultado = [(a, b, len(n), round(statistics.mean(n), 2)) for (a, b), n in notas.items() if len(n) >= minimo_titulos]
+    return sorted(resultado, key=lambda x: x[2], reverse=True)
+
+
+def favoritos_por_pais(catalogo, indice_creditos, paises, minimo_titulos_genero=10):
+    """
+    Para cada pais: o genero mais frequente, o genero mais bem avaliado, o genero mais votado,
+    o realizador favorito (2+ titulos) e o ator favorito (3+ titulos), cada um com o seu
+    melhor titulo nesse pais: (nome, media, n_titulos, melhor_titulo). Todos so com titulos
+    com pelo menos MINIMO_VOTOS votos. Devolve {pais: {...}}; um campo fica None se nao houver
+    titulos suficientes.
+    """
+    resultado = {}
+    for pais in paises:
+        do_pais = {i: t for i, t in (catalogo or {}).items() if pais in (t.get("production_countries") or [])}
+        avaliados = _avaliados(list(do_pais.values()))
+        contagem = {}
+        for t in avaliados:
+            for g in t.get("genres") or []:
+                contagem[g] = contagem.get(g, 0) + 1
+        generos = rating_medio_por_genero(do_pais, minimo_titulos=minimo_titulos_genero)
+        votados = votos_por_genero(avaliados)
+        realizadores = pessoas_favoritas(do_pais, indice_creditos, "DIRECTOR", 1, minimo_titulos=2)
+        atores = pessoas_favoritas(do_pais, indice_creditos, "ACTOR", 1, minimo_titulos=3)
+        if realizadores:
+            realizadores[0] = realizadores[0][:3] + (_melhor_titulo_de(realizadores[0][0], "DIRECTOR", avaliados, indice_creditos),)
+        if atores:
+            atores[0] = atores[0][:3] + (_melhor_titulo_de(atores[0][0], "ACTOR", avaliados, indice_creditos),)
+        resultado[pais] = {
+            "titulos": len(avaliados),
+            "mais_frequente": max(contagem.items(), key=lambda x: x[1]) if contagem else None,
+            "melhor_genero": generos[0][:2] if generos else None,
+            "mais_votado": votados[0] if votados else None,
+            "realizador": realizadores[0] if realizadores else None,
+            "ator": atores[0] if atores else None,
+        }
+    return resultado
+
+
+def _melhor_titulo_de(nome, papel, titulos, indice_creditos):
+    """O titulo com melhor rating IMDb, de entre `titulos`, em que `nome` aparece com o `papel` dado."""
+    da_pessoa = [t for t in titulos
+                 if any(c.get("name") == nome and c.get("role") == papel
+                        for c in (indice_creditos or {}).get(t["id"], []))]
+    return max(da_pessoa, key=lambda t: t["imdb_score"]) if da_pessoa else None
