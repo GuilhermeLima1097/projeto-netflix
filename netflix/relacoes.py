@@ -218,3 +218,114 @@ def evolucao_carreiras(catalogo, indice_creditos, papel="DIRECTOR", minimo_titul
     contas["exemplos"] = exemplos[:3] + exemplos[-3:]
     return contas
 
+
+def personagens_mais_comuns(indice_creditos, n=10):
+    """
+    Nomes de personagem que mais se repetem nos creditos dos atores:
+    [(personagem, vezes), ...]. Mostra, por exemplo, quantas vezes as pessoas
+    aparecem como elas proprias (documentarios, stand-up, reality shows).
+    """
+    contagem = {}
+    for creditos in (indice_creditos or {}).values():
+        for c in creditos:
+            personagem = (c.get("character") or "").strip()
+            if c.get("role") == "ACTOR" and personagem:
+                contagem[personagem] = contagem.get(personagem, 0) + 1
+    return sorted(contagem.items(), key=lambda par: par[1], reverse=True)[:n]
+
+
+def _notas_por_pessoa(catalogo, indice_creditos, papel, minimo_votos=1000):
+    """{person_id: {id_titulo: (imdb_score, tmdb_score)}} para os titulos com votos suficientes."""
+    notas = {}
+    for id_titulo, creditos in (indice_creditos or {}).items():
+        t = (catalogo or {}).get(id_titulo)
+        if not t or t.get("imdb_score") is None or (t.get("imdb_votes") or 0) < minimo_votos:
+            continue
+        for c in creditos:
+            if c.get("role") == papel:
+                notas.setdefault(c["person_id"], {"nome": c["name"], "titulos": {}})
+                notas[c["person_id"]]["titulos"][id_titulo] = (t["imdb_score"], t.get("tmdb_score"))
+    return notas
+
+
+def peso_da_pessoa(catalogo, indice_creditos, papel="DIRECTOR", minimo_titulos=3, semente=7):
+    """
+    Quanto da nota de um titulo se explica por quem o fez (realizador ou ator)?
+    Compara a variacao das notas entre pessoas diferentes com a variacao dentro dos
+    titulos da mesma pessoa. Devolve {"pessoas", "notas", "desvio_geral",
+    "desvio_dentro", "explicado", "ao_acaso"} (explicado e ao_acaso em %).
+    `ao_acaso` repete a conta com as notas baralhadas: e o valor que apareceria
+    so por haver grupos pequenos. A diferenca entre os dois e o efeito real da pessoa.
+    """
+    grupos = [[a for a, _ in p["titulos"].values()]
+              for p in _notas_por_pessoa(catalogo, indice_creditos, papel).values()
+              if len(p["titulos"]) >= minimo_titulos]
+    todas = [x for g in grupos for x in g]
+    if len(grupos) < 2:
+        return None
+
+    def explicado(gs):
+        media = statistics.mean(x for g in gs for x in g)
+        total = sum((x - media) ** 2 for g in gs for x in g)
+        entre = sum(len(g) * (statistics.mean(g) - media) ** 2 for g in gs)
+        return 100 * entre / total
+
+    baralhadas = todas[:]
+    random.Random(semente).shuffle(baralhadas)
+    gs_acaso, i = [], 0
+    for g in grupos:
+        gs_acaso.append(baralhadas[i:i + len(g)])
+        i += len(g)
+    return {
+        "pessoas": len(grupos),
+        "notas": len(todas),
+        "desvio_geral": round(statistics.pstdev(todas), 2),
+        "desvio_dentro": round(statistics.mean(statistics.pstdev(g) for g in grupos), 2),
+        "explicado": round(explicado(grupos), 1),
+        "ao_acaso": round(explicado(gs_acaso), 1),
+    }
+
+
+def diferenca_sites_por_pessoa(catalogo, indice_creditos, papel="DIRECTOR", minimo_titulos=4, n=5):
+    """
+    Pessoas em que o IMDb e o TMDB mais discordam (media TMDB - media IMDb dos seus titulos):
+    (tmdb_abaixo, tmdb_acima), cada um uma lista de (nome, n_titulos, media_imdb, media_tmdb).
+    """
+    linhas = []
+    for p in _notas_por_pessoa(catalogo, indice_creditos, papel, minimo_votos=0).values():
+        pares = [(a, b) for a, b in p["titulos"].values() if b]
+        if len(pares) >= minimo_titulos:
+            linhas.append((p["nome"], len(pares),
+                           round(statistics.mean(a for a, _ in pares), 2),
+                           round(statistics.mean(b for _, b in pares), 2)))
+    linhas.sort(key=lambda x: x[3] - x[2])
+    return linhas[:n], linhas[::-1][:n]
+
+
+def documentarios_suspeitos(catalogo, indice_creditos, minimo_atores=3):
+    """
+    Procura titulos marcados como 'documentation' que parecem ficcao: tem pelo menos
+    `minimo_atores` atores com personagem e nenhum faz de si proprio (Self, Himself,
+    Herself, Narrator, Host). Num documentario as pessoas aparecem como elas proprias;
+    personagens inventadas (ex: Michael Sullivan em Road to Perdition) indicam um filme de ficcao.
+    Devolve (n_documentarios, n_verificaveis, [titulos suspeitos do mais votado para o menos]).
+    Sao candidatos a erro de classificacao, nao certezas (ex: biografias dramatizadas).
+    """
+    proprios = ("Self", "Himself", "Herself", "Narrator", "Host")
+    documentarios = [t for t in _titulos_de(catalogo) if "documentation" in (t.get("genres") or [])]
+    verificaveis, suspeitos = 0, []
+    for t in documentarios:
+        atores = [c for c in (indice_creditos or {}).get(t["id"], [])
+                  if c.get("role") == "ACTOR" and c.get("character")]
+        if len(atores) < minimo_atores:
+            continue
+        verificaveis += 1
+        if not any(c["character"].split(" (")[0].split(" - ")[0].strip() in proprios for c in atores):
+            suspeitos.append(t)
+    suspeitos.sort(key=lambda t: t.get("imdb_votes") or 0, reverse=True)
+    return len(documentarios), verificaveis, suspeitos
+
+
+def _titulos_de(catalogo):
+    """Lista de titulos de um catalogo dict ou lista."""
+    return list(catalogo.values()) if isinstance(catalogo, dict) else list(catalogo or [])
